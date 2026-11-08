@@ -125,3 +125,50 @@ public func classifyLaunchFailure(statusCode: Int, message: String) -> HostError
     if statusCode == 503, message.hasPrefix("Failed to initialize video capture/encoding") { return .noDisplay }
     return .other
 }
+
+/// A saved computer, as far as spotting a changed host ID needs it.
+public struct SavedHost: Equatable, Sendable {
+    public var id: String
+    public var name: String
+    /// The LAN address it was last seen at, such as `10.0.0.25:47989`.
+    public var localAddress: String?
+    /// `00:00:00:00:00:00` or `nil` when the host does not report one.
+    public var mac: String?
+    public var online: Bool
+    public var paired: Bool
+    /// The address it is answering at right now. `nil` while it is not online.
+    public var activeAddress: String?
+
+    public init(id: String, name: String, localAddress: String?, mac: String? = nil, online: Bool, paired: Bool,
+                activeAddress: String?) {
+        self.id = id
+        self.name = name
+        self.localAddress = localAddress
+        self.mac = mac
+        self.online = online
+        self.paired = paired
+        self.activeAddress = activeAddress
+    }
+}
+
+private func knownMAC(_ mac: String?) -> String? {
+    guard let mac = mac?.lowercased(), !mac.isEmpty, mac != "00:00:00:00:00:00" else { return nil }
+    return mac
+}
+
+/// Two records for one PC under different host IDs, as after the host software is reinstalled: the same LAN address,
+/// and the same MAC address, or the same name when either MAC is unknown.
+public func sameMachine(_ a: SavedHost, _ b: SavedHost) -> Bool {
+    guard a.id != b.id, let address = a.localAddress, !address.isEmpty, address == b.localAddress else { return false }
+    if let macA = knownMAC(a.mac), let macB = knownMAC(b.mac) { return macA == macB }
+    return a.name == b.name
+}
+
+/// Records to leave off the home screen so each PC shows once. Of the records for one PC, the one shown is the one
+/// online, then the paired one, so pairing from that tile pairs the host ID the PC answers to.
+public func hiddenDuplicates(_ hosts: [SavedHost]) -> Set<String> {
+    func rank(_ h: SavedHost) -> (Int, Int, String) { (h.online ? 1 : 0, h.paired ? 1 : 0, h.id) }
+    return Set(hosts.filter { host in
+        hosts.contains { other in sameMachine(host, other) && rank(other) > rank(host) }
+    }.map(\.id))
+}
