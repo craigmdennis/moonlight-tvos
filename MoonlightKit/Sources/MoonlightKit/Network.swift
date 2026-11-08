@@ -6,7 +6,7 @@ public enum HostAPIError: Error, Equatable {
     case notHTTP
 }
 
-/// Talks to a paired Apollo host over the HTTPS port the client already uses for pairing.
+/// Talks to a paired Vibepollo host over the HTTPS port the client already uses for pairing.
 ///
 /// The server certificate is compared byte for byte with the one stored at pairing, as `HttpManager` does.
 /// The client answers the certificate request with the identity made at pairing. The app builds this from
@@ -43,25 +43,16 @@ public final class URLSessionHostAPI: NSObject, HostAPI, URLSessionDelegate, @un
     }
 
     public func activity() async throws -> ActivityResponse {
-        let (data, status) = try await get("moonlight/steam")
+        let (data, status) = try await get("applist")
         guard status == 200 else { throw HostAPIError.badStatus(status) }
-        return try JSONDecoder().decode(ActivityResponse.self, from: data)
+        return .activity(try SteamActivity.fromAppList(data))
     }
 
-    public func art(appId: Int, kind: ArtKind) async throws -> Data? {
-        try await optionalImage("moonlight/steam/art/\(appId)/\(kind.rawValue)")
-    }
+    /// Vibepollo serves no Steam art. The store loads it from Steam's CDN.
+    public func art(appId: Int, kind: ArtKind) async throws -> Data? { nil }
 
-    public func wallpaper() async throws -> Data? {
-        try await optionalImage("moonlight/wallpaper")
-    }
-
-    private func optionalImage(_ path: String) async throws -> Data? {
-        let (data, status) = try await get(path)
-        if status == 404 { return nil }
-        guard status == 200 else { throw HostAPIError.badStatus(status) }
-        return data
-    }
+    /// Vibepollo serves no wallpaper.
+    public func wallpaper() async throws -> Data? { nil }
 
     public func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
                            completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {

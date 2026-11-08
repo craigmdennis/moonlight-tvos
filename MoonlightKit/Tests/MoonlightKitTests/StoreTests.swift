@@ -76,6 +76,21 @@ private func tempDir() -> URL {
         #expect(await api.calls.art.contains("100/capsule"))
     }
 
+    @Test func cachesThePortraitPosterForTheTile() async {
+        let dir = tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let api = FakeAPI(); api.response = .success(activity(100))
+        let cdn = FakeCDN(calls: api.calls)
+        cdn.files = ["library_hero.jpg": Data("hero".utf8), "library_600x900_2x.jpg": Data("poster".utf8),
+                     "library_600x900.jpg": Data("small".utf8)]
+        let store = makeStore(api, cdn, dir: dir)
+        let snap = await store.refresh(includeWallpaper: false)
+        #expect(snap.hero == Data("hero".utf8))
+        #expect(snap.poster == Data("poster".utf8))
+
+        api.response = .success(.withheld)
+        #expect(await store.refresh(includeWallpaper: false).poster == nil)
+    }
+
     @Test func keepsTheCacheWhenAFetchFails() async {
         let dir = tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
         let api = FakeAPI(); api.response = .success(activity(100)); api.arts["100/hero"] = Data("hero".utf8)
@@ -92,11 +107,11 @@ private func tempDir() -> URL {
         let store = makeStore(api, FakeCDN(calls: api.calls), dir: dir)
         _ = await store.refresh(includeWallpaper: false)
         _ = await store.refresh(includeWallpaper: false)
-        #expect(await api.calls.art == ["100/hero"])
+        #expect(await api.calls.art.filter { $0.hasSuffix("/hero") } == ["100/hero"])
         api.response = .success(activity(200))
         let snap = await store.refresh(includeWallpaper: false)
         #expect(snap.hero == Data("two".utf8))
-        #expect(await api.calls.art == ["100/hero", "200/hero"])
+        #expect(await api.calls.art.filter { $0.hasSuffix("/hero") } == ["100/hero", "200/hero"])
     }
 
     @Test func fetchesTheWallpaperWhenThereIsNoHero() async {

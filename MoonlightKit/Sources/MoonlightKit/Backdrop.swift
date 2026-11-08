@@ -22,7 +22,7 @@ public func steamCDNURLs(appId: Int, kind: ArtKind) -> [URL] {
     let files: [String] = switch kind {
     case .hero: ["library_hero.jpg"]
     case .logo: ["logo.png"]
-    case .capsule: ["library_600x900.jpg", "header.jpg"]
+    case .capsule: ["library_600x900_2x.jpg", "library_600x900.jpg", "header.jpg"]
     }
     return files.compactMap { URL(string: base + $0) }
 }

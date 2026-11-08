@@ -187,7 +187,7 @@ import Testing
 
     @Test func buildsCDNAddresses() {
         #expect(steamCDNURLs(appId: 7, kind: .logo).map(\.absoluteString) == ["https://cdn.cloudflare.steamstatic.com/steam/apps/7/logo.png"])
-        #expect(steamCDNURLs(appId: 7, kind: .capsule).count == 2)
+        #expect(steamCDNURLs(appId: 7, kind: .capsule).count == 3)
     }
 }
 
@@ -196,5 +196,51 @@ import Testing
         #expect(URLSessionHostAPI.baseURL(host: "10.0.0.5", port: 47984)?.absoluteString == "https://10.0.0.5:47984")
         #expect(URLSessionHostAPI.baseURL(host: "fe80::1", port: 47984)?.absoluteString == "https://[fe80::1]:47984")
         #expect(URLSessionHostAPI.baseURL(host: "[fe80::1]", port: 47984)?.absoluteString == "https://[fe80::1]:47984")
+    }
+}
+
+@Suite struct AppListTests {
+    private func app(_ title: String, uuid: String, lastPlayed: Int? = nil) -> String {
+        "<App><IsHdrSupported>1</IsHdrSupported><AppTitle>\(title)</AppTitle><UUID>\(uuid)</UUID><ID>1</ID>"
+            + (lastPlayed.map { "<LastPlayed>\($0)</LastPlayed>" } ?? "") + "</App>"
+    }
+
+    private func list(_ apps: [String], status: Int = 200) -> Data {
+        Data("<?xml version=\"1.0\" encoding=\"utf-8\"?><root status_code=\"\(status)\">\(apps.joined())</root>".utf8)
+    }
+
+    @Test func readsTheSteamAppIdFromASyncedUUID() {
+        #expect(steamAppId(fromUUID: "53544541-4d00-5000-8000-0000000004d2") == 1234)
+        #expect(steamAppId(fromUUID: "53544541-4D00-5000-8000-0000000004D2") == 1234)
+        #expect(steamAppId(fromUUID: "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0") == nil)
+    }
+
+    @Test func picksTheNewestSteamGameAndSkipsOtherApps() throws {
+        let xml = list([
+            app("Desktop", uuid: "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0", lastPlayed: 1_800_000_000),
+            app("Older", uuid: "53544541-4d00-5000-8000-000000000064", lastPlayed: 1_700_000_000),
+            app("Never played", uuid: "53544541-4d00-5000-8000-0000000000c8"),
+            app("Newest", uuid: "53544541-4d00-5000-8000-00000000012c", lastPlayed: 1_700_000_500),
+        ])
+        let a = try SteamActivity.fromAppList(xml, now: Date(timeIntervalSince1970: 5))
+        #expect(a.lastPlayed == Game(appId: 300, name: "Newest", at: 1_700_000_500))
+        #expect(a.recent.map(\.appId) == [300, 100])
+        #expect(a.updatedAt == 5)
+    }
+
+    @Test func keepsAtMostFive() throws {
+        let apps = (1...7).map { app("G\($0)", uuid: String(format: "53544541-4d00-5000-8000-%012x", $0), lastPlayed: 1000 + $0) }
+        #expect(try SteamActivity.fromAppList(list(apps)).recent.map(\.appId) == [7, 6, 5, 4, 3])
+    }
+
+    @Test func aHostWithoutLastPlayedHasNoRecentGames() throws {
+        let a = try SteamActivity.fromAppList(list([app("Game", uuid: "53544541-4d00-5000-8000-000000000064")]))
+        #expect(a.lastPlayed == nil)
+        #expect(a.recent.isEmpty)
+    }
+
+    @Test func throwsOnAnErrorOrUnreadableDocument() {
+        #expect(throws: AppListError.status(401)) { try SteamActivity.fromAppList(list([], status: 401)) }
+        #expect(throws: AppListError.unreadable) { try SteamActivity.fromAppList(Data("not xml".utf8)) }
     }
 }

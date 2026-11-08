@@ -14,7 +14,7 @@ import UIKit
 import VideoToolbox
 import MoonlightKit
 
-/// Reads the Apollo fork's endpoints through `HttpManager`, which holds the pairing certificates.
+/// Reads Vibepollo's `/applist` through `HttpManager`, which holds the pairing certificates.
 struct HttpManagerHostAPI: HostAPI, @unchecked Sendable {
     let host: TemporaryHost
 
@@ -29,21 +29,15 @@ struct HttpManagerHostAPI: HostAPI, @unchecked Sendable {
         }
     }
 
-    // A host without the Apollo fork answers with a 404 XML document, which fails to decode
+    // A host without LastPlayed in its app list reports no recent games
     func activity() async throws -> ActivityResponse {
-        try JSONDecoder().decode(ActivityResponse.self, from: await fetch { $0.newSteamActivityRequest() })
+        .activity(try SteamActivity.fromAppList(await fetch { $0.newAppListRequest() }))
     }
 
-    // Apollo sends an empty body with its 404
-    func art(appId: Int, kind: ArtKind) async throws -> Data? {
-        let data = await fetch { $0.newSteamArtRequest(withAppId: String(appId), kind: kind.rawValue) }
-        return UIImage(data: data) == nil ? nil : data
-    }
+    // Vibepollo serves no Steam art or wallpaper. The store loads art from Steam's CDN.
+    func art(appId: Int, kind: ArtKind) async throws -> Data? { nil }
 
-    func wallpaper() async throws -> Data? {
-        let data = await fetch { $0.newWallpaperRequest() }
-        return UIImage(data: data) == nil ? nil : data
-    }
+    func wallpaper() async throws -> Data? { nil }
 }
 
 /// PairManager calls back on its own thread with no way to tell attempts apart,
@@ -266,7 +260,7 @@ final class HomeModel: NSObject, ObservableObject, DiscoveryCallback {
             return HostTileModel(id: host.uuid, name: host.name, state: state,
                                  tintHex: Self.palette[hash % Self.palette.count],
                                  backdrop: paired ? entry.cache?.hero ?? entry.cache?.wallpaper : nil,
-                                 tileArt: paired ? entry.cache?.hero : nil,
+                                 tileArt: paired ? entry.cache?.poster ?? entry.cache?.hero : nil,
                                  line: statusLine(for: snapshot),
                                  menu: holdMenu(for: state, runningAppName: runningApp))
         }

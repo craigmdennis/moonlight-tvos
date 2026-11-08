@@ -2,11 +2,11 @@ import Foundation
 
 /// What the client asks of a paired host. The app adapts `HttpManager` to this; tests use a fake.
 public protocol HostAPI: Sendable {
-    /// `GET /moonlight/steam`.
+    /// The recent Steam games, read from `GET /applist`.
     func activity() async throws -> ActivityResponse
-    /// `GET /moonlight/steam/art/{appId}/{kind}`. `nil` on 404.
+    /// Art from the host. `nil` when the host has none, and the store then tries Steam's CDN.
     func art(appId: Int, kind: ArtKind) async throws -> Data?
-    /// `GET /moonlight/wallpaper`. `nil` on 404.
+    /// The desktop wallpaper from the host. `nil` when the host has none.
     func wallpaper() async throws -> Data?
 }
 
@@ -20,20 +20,24 @@ public struct HostCacheSnapshot: Equatable, Sendable {
     public var activity: ActivityResponse?
     public var fetchedAt: Date?
     public var hero: Data?
+    /// The game's portrait poster, for the tile. The hero stays the backdrop.
+    public var poster: Data?
     public var wallpaper: Data?
 }
 
-/// Files for one host: the last activity JSON, the hero, the wallpaper, and the fetch time.
+/// Files for one host: the last activity JSON, the hero, the poster, the wallpaper, and the fetch time.
 struct HostCacheFiles {
     let dir: URL
 
     private struct Meta: Codable {
         var fetchedAt: Date?
         var heroAppId: Int?
+        var posterAppId: Int?
     }
 
     private var activityURL: URL { dir.appendingPathComponent("activity.json") }
     private var heroURL: URL { dir.appendingPathComponent("hero.img") }
+    private var posterURL: URL { dir.appendingPathComponent("poster.img") }
     private var wallpaperURL: URL { dir.appendingPathComponent("wallpaper.img") }
     private var metaURL: URL { dir.appendingPathComponent("meta.json") }
 
@@ -47,12 +51,14 @@ struct HostCacheFiles {
     }
 
     var heroAppId: Int? { meta().heroAppId }
+    var posterAppId: Int? { meta().posterAppId }
 
     func snapshot() -> HostCacheSnapshot {
         HostCacheSnapshot(
             activity: (try? Data(contentsOf: activityURL)).flatMap { try? JSONDecoder().decode(ActivityResponse.self, from: $0) },
             fetchedAt: meta().fetchedAt,
             hero: try? Data(contentsOf: heroURL),
+            poster: try? Data(contentsOf: posterURL),
             wallpaper: try? Data(contentsOf: wallpaperURL))
     }
 
@@ -73,6 +79,18 @@ struct HostCacheFiles {
         }
         var m = meta()
         m.heroAppId = data == nil ? nil : appId
+        try saveMeta(m)
+    }
+
+    func savePoster(_ data: Data?, appId: Int?) throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let data {
+            try data.write(to: posterURL, options: .atomic)
+        } else {
+            try? FileManager.default.removeItem(at: posterURL)
+        }
+        var m = meta()
+        m.posterAppId = data == nil ? nil : appId
         try saveMeta(m)
     }
 
@@ -131,18 +149,24 @@ public actor SteamActivityStore {
             case .withheld:
                 // The owner withholds activity from this client, so keep nothing.
                 try files.saveHero(nil, appId: nil)
+                try files.savePoster(nil, appId: nil)
                 try files.saveWallpaper(nil)
             case .noSteam:
                 try files.saveHero(nil, appId: nil)
+                try files.savePoster(nil, appId: nil)
                 if includeWallpaper { try await refreshWallpaper() }
             case .activity(let a):
                 if let game = a.lastPlayed {
                     if files.heroAppId != game.appId || files.snapshot().hero == nil {
-                        try files.saveHero(await fetchHero(appId: game.appId), appId: game.appId)
+                        try files.saveHero(await fetchArt(appId: game.appId, kinds: [.hero, .capsule]), appId: game.appId)
+                    }
+                    if files.posterAppId != game.appId || files.snapshot().poster == nil {
+                        try files.savePoster(await fetchArt(appId: game.appId, kinds: [.capsule]), appId: game.appId)
                     }
                     if includeWallpaper, files.snapshot().hero == nil { try await refreshWallpaper() }
                 } else {
                     try files.saveHero(nil, appId: nil)
+                    try files.savePoster(nil, appId: nil)
                     if includeWallpaper { try await refreshWallpaper() }
                 }
             }
@@ -156,9 +180,9 @@ public actor SteamActivityStore {
         if let data = try? await api.wallpaper() { try files.saveWallpaper(data) }
     }
 
-    /// Apollo's copy first, then Steam's content delivery network. The capsule or header image stands in for a missing hero.
-    private func fetchHero(appId: Int) async -> Data? {
-        for kind in [ArtKind.hero, .capsule] {
+    /// The host's copy first, then Steam's content delivery network, trying each kind in order.
+    private func fetchArt(appId: Int, kinds: [ArtKind]) async -> Data? {
+        for kind in kinds {
             if let data = (try? await api.art(appId: appId, kind: kind)) ?? nil { return data }
             for url in steamCDNURLs(appId: appId, kind: kind) {
                 if let data = (try? await cdn.data(from: url)) ?? nil { return data }

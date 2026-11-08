@@ -324,33 +324,6 @@
     return [self createRequestFromString:urlString timeout:NORMAL_TIMEOUT_SEC];
 }
 
-- (NSURLRequest*) newSteamActivityRequest {
-    if (![self ensureHttpsUrlPopulated:NO]) {
-        return nil;
-    }
-    
-    NSString* urlString = [NSString stringWithFormat:@"%@/moonlight/steam?uniqueid=%@", _baseHTTPSURL, _uniqueId];
-    return [self createRequestFromString:urlString timeout:NORMAL_TIMEOUT_SEC];
-}
-
-- (NSURLRequest*) newSteamArtRequestWithAppId:(NSString*)appId kind:(NSString*)kind {
-    if (![self ensureHttpsUrlPopulated:NO]) {
-        return nil;
-    }
-    
-    NSString* urlString = [NSString stringWithFormat:@"%@/moonlight/steam/art/%@/%@?uniqueid=%@", _baseHTTPSURL, appId, kind, _uniqueId];
-    return [self createRequestFromString:urlString timeout:NORMAL_TIMEOUT_SEC];
-}
-
-- (NSURLRequest*) newWallpaperRequest {
-    if (![self ensureHttpsUrlPopulated:NO]) {
-        return nil;
-    }
-    
-    NSString* urlString = [NSString stringWithFormat:@"%@/moonlight/wallpaper?uniqueid=%@", _baseHTTPSURL, _uniqueId];
-    return [self createRequestFromString:urlString timeout:LONG_TIMEOUT_SEC];
-}
-
 // Aborts in-flight requests and fails any later ones made through this manager
 - (void) cancelActiveRequests {
     @synchronized (self) {
