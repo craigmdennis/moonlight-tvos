@@ -183,6 +183,11 @@ final class HomeModel: NSObject, ObservableObject, DiscoveryCallback {
         for (id, host) in hosts {
             guard var entry = entries[id] else { continue }
             let cameOnline = host.state == .online && entry.lastState != .online
+            // The PC went to sleep, say from Steam's power menu, and dropped the stream. An error
+            // left on the tile would make OK reconnect instead of wake, so show it as Offline.
+            if case .error = entry.phase, host.state == .offline, entry.lastState == .online {
+                entry.phase = .idle
+            }
             entry.lastState = host.state
             let foreground = entry.lastFetch == nil
             let stale = foreground || Date().timeIntervalSince(entry.lastFetch!) >= Self.steamRefresh
@@ -547,13 +552,39 @@ final class HomeModel: NSObject, ObservableObject, DiscoveryCallback {
     }
 
     func streamFailed(_ id: String, kind: String, message: String?) {
+        if kind == "dropped" { return streamDropped(id) }
         // Apollo reports these as 403 "Permission denied" and 503 with its capture message
         let message = message ?? ""
-        let error: HostError = kind == "dropped" ? .streamDropped
-            : message == "Permission denied" ? .notAllowed
+        let error: HostError = message == "Permission denied" ? .notAllowed
             : message.hasPrefix("Failed to initialize video capture") ? .noDisplay
             : .connectionFailed
         fail(id, error)
+    }
+
+    // ponytail: fixed wait; raise it if a PC still answers this long after Steam starts its sleep
+    private static let dropCheckDelay: Duration = .seconds(5)
+
+    /// Sleeping the PC from Steam's power menu ends the stream too. The tile shows Offline
+    /// at once, and the error only appears if the PC still answers once it has had time to sleep.
+    private func streamDropped(_ id: String) {
+        guard let host = hosts[id] else { return }
+        entries[id]?.phase = .idle
+        host.state = .offline
+        rebuild()
+        Task {
+            try? await Task.sleep(for: Self.dropCheckDelay)
+            // Pressing the tile meanwhile (to wake it, say) cancels the check
+            guard entries[id]?.phase == .idle else { return }
+            let answered = await withCheckedContinuation { continuation in
+                DispatchQueue.global().async {
+                    let manager = HttpManager(host: host)!
+                    let response = HttpResponse()
+                    manager.executeRequestSynchronously(HttpRequest(for: response, with: manager.newServerInfoRequest(true)))
+                    continuation.resume(returning: response.isStatusOk())
+                }
+            }
+            if answered, entries[id]?.phase == .idle { fail(id, .streamDropped) }
+        }
     }
 
     private func quit(_ id: String) {
