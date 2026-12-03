@@ -406,3 +406,45 @@ import Testing
         #expect(throws: AppListError.unreadable) { try SteamActivity.fromAppList(Data("not xml".utf8)) }
     }
 }
+
+@Suite struct SameMachineTests {
+    private func host(_ id: String, _ name: String = "Craig's Gaming PC", local: String? = "10.0.0.25:47989",
+                      mac: String? = "00:00:00:00:00:00", online: Bool = false, paired: Bool = true,
+                      active: String? = nil) -> SavedHost {
+        SavedHost(id: id, name: name, localAddress: local, mac: mac, online: online, paired: paired, activeAddress: active)
+    }
+
+    private let louise = SavedHost(id: "LOUISE", name: "Louise's Gaming PC", localAddress: "10.0.0.91:47989",
+                                   online: false, paired: true, activeAddress: nil)
+
+    @Test func treatsOneAddressAndNameAsOneMachineWhenTheMACIsUnknown() {
+        #expect(sameMachine(host("OLD"), host("NEW")))
+        #expect(!sameMachine(host("OLD"), host("NEW", "Louise's Gaming PC")))
+        #expect(!sameMachine(host("OLD"), host("NEW", local: "10.0.0.26:47989")))
+        #expect(!sameMachine(host("OLD", local: nil), host("NEW", local: nil)))
+    }
+
+    @Test func letsAKnownMACDecide() {
+        #expect(sameMachine(host("OLD", mac: "AA:BB:CC:DD:EE:FF"), host("NEW", "Renamed PC", mac: "aa:bb:cc:dd:ee:ff")))
+        #expect(!sameMachine(host("OLD", mac: "AA:BB:CC:DD:EE:FF"), host("NEW", mac: "11:22:33:44:55:66")))
+    }
+
+    @Test func showsTheRecordThePCAnswersTo() {
+        // Before pairing: the old record is paired but offline, the new one is online but not paired
+        let hosts = [host("OLD"), host("NEW", online: true, paired: false, active: "10.0.0.25:47989"), louise]
+        #expect(hiddenDuplicates(hosts) == ["OLD"])
+    }
+
+    @Test func showsTheOnlineRecordEvenWhenBothArePaired() {
+        #expect(hiddenDuplicates([host("OLD"), host("NEW", online: true, active: "10.0.0.25:47989")]) == ["OLD"])
+    }
+
+    @Test func showsThePairedRecordWhileThePCIsAsleep() {
+        #expect(hiddenDuplicates([host("OLD"), host("NEW", paired: false), louise]) == ["NEW"])
+    }
+
+    @Test func keepsAnotherPCThatTookTheSameAddress() {
+        let hosts = [host("OLD"), host("NEW", "Louise's Gaming PC", online: true, active: "10.0.0.25:47989")]
+        #expect(hiddenDuplicates(hosts).isEmpty)
+    }
+}

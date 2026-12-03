@@ -217,6 +217,16 @@ final class HomeModel: NSObject, ObservableObject, DiscoveryCallback {
 
     // MARK: Building tiles
 
+    /// A reinstalled host answers under a new host ID, so one PC can have several records.
+    /// Discovery changes host state in place without calling back, so this is read fresh each time.
+    private func savedHosts() -> [SavedHost] {
+        hosts.values.map { host in
+            SavedHost(id: host.uuid, name: host.name ?? "", localAddress: host.localAddress, mac: host.mac,
+                      online: host.state == .online, paired: isPaired(host),
+                      activeAddress: host.state == .online ? host.activeAddress : nil)
+        }
+    }
+
     private func isPaired(_ host: TemporaryHost) -> Bool {
         host.pairState == .paired || (host.pairState == .unknown && host.serverCert != nil)
     }
@@ -271,8 +281,9 @@ final class HomeModel: NSObject, ObservableObject, DiscoveryCallback {
             entries[id] = nil
         }
 
-        // Computers not paired yet go last, just before Add Computer
-        let sorted = hosts.values.sorted { a, b in
+        // One tile per PC, then computers not paired yet go last, just before Add Computer
+        let hidden = hiddenDuplicates(savedHosts())
+        let sorted = hosts.values.filter { !hidden.contains($0.uuid) }.sorted { a, b in
             if isPaired(a) != isPaired(b) { return isPaired(a) }
             return a.compareName(b) == .orderedAscending
         }
@@ -409,6 +420,11 @@ final class HomeModel: NSObject, ObservableObject, DiscoveryCallback {
         host.pairState = .paired
         entries[id]?.phase = .idle
         DataManager().update(host)
+        // A PIN pairing proves which host ID the PC answers to, so its records under other IDs go
+        let saved = savedHosts()
+        if cert != nil, let current = saved.first(where: { $0.id == id }) {
+            for other in saved where sameMachine(current, other) { remove(other.id) }
+        }
         refreshSteam(id, wallpaper: true)
         rebuild()
     }
