@@ -29,6 +29,8 @@
 - (NSURLRequest*) newLaunchOrResumeRequest:(NSString*)verb config:(StreamConfiguration*)config;
 - (NSURLRequest*) newQuitAppRequest;
 - (NSURLRequest*) newAppAssetRequestWithAppId:(NSString*)appId;
+- (NSURLRequest*) newPowerActionCapabilitiesRequest;
+- (NSURLRequest*) newPowerActionSleepRequest:(NSString*)token;
 - (void) cancelActiveRequests;
 - (void) executeRequestSynchronously:(HttpRequest*)request;
 
