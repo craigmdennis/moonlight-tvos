@@ -48,8 +48,8 @@ public final class URLSessionHostAPI: NSObject, HostAPI, URLSessionDelegate, @un
         return .activity(try SteamActivity.fromAppList(data))
     }
 
-    /// Vibepollo serves no Steam art. The store loads it from Steam's CDN.
-    public func art(appId: Int, kind: ArtKind) async throws -> Data? { nil }
+    // ponytail: the app reads box art through HttpManagerHostAPI; add /appasset here if this class is ever used
+    public func boxArt(hostAppId: String) async throws -> Data? { nil }
 
     /// Vibepollo serves no wallpaper.
     public func wallpaper() async throws -> Data? { nil }

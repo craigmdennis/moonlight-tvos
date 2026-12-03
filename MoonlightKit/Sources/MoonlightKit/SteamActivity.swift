@@ -5,11 +5,14 @@ public struct Game: Codable, Equatable, Sendable {
     public let appId: Int
     public let name: String
     public let at: Int
+    /// The host's own ID for the app, which `/appasset` takes for its box art.
+    public let hostAppId: String?
 
-    public init(appId: Int, name: String, at: Int) {
+    public init(appId: Int, name: String, at: Int, hostAppId: String? = nil) {
         self.appId = appId
         self.name = name
         self.at = at
+        self.hostAppId = hostAppId
     }
 
     public var playedAt: Date { Date(timeIntervalSince1970: TimeInterval(at)) }
@@ -96,6 +99,10 @@ private struct AnyKey: CodingKey {
 /// Vibepollo gives each synced Steam app a UUID that ends with the Steam app ID in hex.
 private let steamUUIDPrefix = "53544541-4d00-5000-8000-"
 
+/// The copy of the running game that Vibepollo puts first in the list for a client that does not own the
+/// session, padded with leading spaces. `/serverinfo` reports no game to such a client.
+private let runningGameUUID = "9a1c5a25-58fe-40e0-b9aa-7d3f00000007"
+
 /// The Steam app ID in a synced Steam app's UUID, or `nil` for any other app.
 public func steamAppId(fromUUID uuid: String) -> Int? {
     let uuid = uuid.lowercased()
@@ -109,7 +116,8 @@ public enum AppListError: Error, Equatable {
 }
 
 extension SteamActivity {
-    /// Reads Vibepollo's `/applist`: synced Steam apps that carry a `LastPlayed` time, newest first, at most five.
+    /// Reads Vibepollo's `/applist`: synced Steam apps that carry a `LastPlayed` time, newest first, at most five,
+    /// and the name of the game that is running, if Vibepollo lists one.
     /// Throws when the document is unreadable or its status is not 200, so the caller keeps its cache.
     public static func fromAppList(_ xml: Data, now: Date = Date()) throws -> SteamActivity {
         let reader = AppListReader()
@@ -119,10 +127,13 @@ extension SteamActivity {
         guard status == 200 else { throw AppListError.status(status) }
         let games = reader.apps.compactMap { app -> Game? in
             guard let id = steamAppId(fromUUID: app["UUID"] ?? ""), let at = Int(app["LastPlayed"] ?? "") else { return nil }
-            return Game(appId: id, name: app["AppTitle"] ?? "", at: at)
+            return Game(appId: id, name: app["AppTitle"] ?? "", at: at, hostAppId: app["ID"])
         }
         let recent = Array(games.sorted { ($0.at, $1.appId) > ($1.at, $0.appId) }.prefix(5))
-        return SteamActivity(lastPlayed: recent.first, recent: recent, updatedAt: Int(now.timeIntervalSince1970))
+        let running = reader.apps.first { $0["UUID"]?.lowercased() == runningGameUUID }?["AppTitle"]?
+            .trimmingCharacters(in: .whitespaces)
+        return SteamActivity(runningName: running?.isEmpty == false ? running : nil, lastPlayed: recent.first,
+                             recent: recent, updatedAt: Int(now.timeIntervalSince1970))
     }
 }
 
