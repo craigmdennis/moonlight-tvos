@@ -34,8 +34,13 @@ struct HttpManagerHostAPI: HostAPI, @unchecked Sendable {
         .activity(try SteamActivity.fromAppList(await fetch { $0.newAppListRequest() }))
     }
 
-    // Vibepollo serves no Steam art or wallpaper. The store loads art from Steam's CDN.
-    func art(appId: Int, kind: ArtKind) async throws -> Data? { nil }
+    /// The box art Vibepollo shows for the app. Anything that is not an image (an error page) counts as none.
+    func boxArt(hostAppId: String) async throws -> Data? {
+        let data = await fetch { $0.newAppAssetRequest(withAppId: hostAppId) }
+        return UIImage(data: data) == nil ? nil : data
+    }
+
+    // Vibepollo serves no wallpaper
 
     func wallpaper() async throws -> Data? { nil }
 }
@@ -257,14 +262,19 @@ final class HomeModel: NSObject, ObservableObject, DiscoveryCallback {
             let entry = entries[host.uuid] ?? Entry()
             let state = cardState(host, entry)
             let paired = isPaired(host)
-            let runningApp = appRunning(host) ? entry.appNames[host.currentGame ?? ""] ?? "Running App" : nil
+            // Vibepollo tells only the client that owns a session about it in /serverinfo. Other clients see
+            // the running game in /applist, which the store reads.
+            var listed: String?
+            if case .activity(let a)? = entry.cache?.activity { listed = a.runningName }
+            let runningApp = appRunning(host) ? entry.appNames[host.currentGame ?? ""] ?? listed ?? "Running App" : listed
             let snapshot = HostSnapshot(name: host.name, state: state, activity: entry.cache?.activity,
                                         activeClient: host.activeStreamClient, currentAppName: runningApp,
                                         pinSecondsLeft: pairId == host.uuid ? pinLeft : nil, networkTest: entry.networkTest)
             let hash = host.uuid.unicodeScalars.reduce(0) { $0 + Int($1.value) }
             return HostTileModel(id: host.uuid, name: host.name, state: state,
                                  tintHex: Self.palette[hash % Self.palette.count],
-                                 backdrop: paired ? entry.cache?.hero ?? entry.cache?.wallpaper : nil,
+                                 // No hero: the backdrop shows the tile's box art, as on the Mac
+                                 backdrop: paired ? entry.cache?.hero ?? entry.cache?.poster ?? entry.cache?.wallpaper : nil,
                                  tileArt: paired ? entry.cache?.poster ?? entry.cache?.hero : nil,
                                  line: statusLine(for: snapshot),
                                  menu: holdMenu(for: state, runningAppName: runningApp))
@@ -392,8 +402,7 @@ final class HomeModel: NSObject, ObservableObject, DiscoveryCallback {
             startPairing(id)
             return
         }
-        let reason: PairFailure = message == "Incorrect PIN" ? .incorrectPIN : message.contains("already in progress") ? .anotherPairing : .unknown
-        entries[id]?.phase = .pairFailed(reason)
+        entries[id]?.phase = .pairFailed(classifyPairFailure(message))
         rebuild()
     }
 
@@ -476,7 +485,7 @@ final class HomeModel: NSObject, ObservableObject, DiscoveryCallback {
             DispatchQueue.main.async {
                 guard self.entries[id]?.phase == .connecting || self.entries[id]?.phase == .joining else { return }
                 guard ok, !apps.isEmpty else {
-                    return self.fail(id, message == "Permission denied" ? .notAllowed : .other)
+                    return self.fail(id, classifyRequestFailure(message: message, fallback: .other))
                 }
                 self.entries[id]?.appNames = Dictionary(apps.compactMap { app in app.id.map { ($0, app.name ?? "") } }, uniquingKeysWith: { a, _ in a })
                 let app = Self.appToStream(Array(apps), host: host, desktop: desktop)
@@ -553,12 +562,8 @@ final class HomeModel: NSObject, ObservableObject, DiscoveryCallback {
 
     func streamFailed(_ id: String, kind: String, message: String?) {
         if kind == "dropped" { return streamDropped(id) }
-        // Apollo reports these as 403 "Permission denied" and 503 with its capture message
-        let message = message ?? ""
-        let error: HostError = message == "Permission denied" ? .notAllowed
-            : message.hasPrefix("Failed to initialize video capture") ? .noDisplay
-            : .connectionFailed
-        fail(id, error)
+        // Apollo explains its own failures in the response, so show that sentence when it has one
+        fail(id, classifyStreamFailure(kind: kind, message: message))
     }
 
     // ponytail: fixed wait; raise it if a PC still answers this long after Steam starts its sleep
@@ -602,9 +607,11 @@ final class HomeModel: NSObject, ObservableObject, DiscoveryCallback {
                 if ok {
                     host.currentGame = "0"
                     host.activeStreamClient = nil
+                    // The cached app list still names the game that just quit
+                    self.refreshSteam(id, wallpaper: false)
                     self.rebuild()
                 } else {
-                    self.fail(id, message == "Permission denied" ? .notAllowed : .other)
+                    self.fail(id, classifyRequestFailure(message: message, fallback: .other))
                 }
             }
         }

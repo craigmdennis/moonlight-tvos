@@ -56,6 +56,7 @@ public func errorText(_ error: HostError) -> String {
     case .streamDropped: "The stream ended unexpectedly · Press OK to reconnect"
     case .notAllowed: "Apollo hasn’t allowed this Apple TV to start apps · Change it in Apollo on the PC"
     case .noDisplay: "The PC has no display to stream · Turn on a virtual display in Apollo"
+    case .hostMessage(let message): message
     case .other: "Couldn’t reach this computer · Press OK to try again"
     }
 }
@@ -68,12 +69,17 @@ public func statusLine(for host: HostSnapshot, now: Date = Date(), locale: Local
     case .pairing:
         return StatusLine(.spinner, "Enter the PIN in Apollo on the PC · New PIN in \(clockText(seconds: host.pinSecondsLeft ?? 0))")
     case .pairingFailed(let reason):
-        let why = switch reason {
-        case .incorrectPIN: "Incorrect PIN"
-        case .anotherPairing: "The PC is pairing with another device"
-        case .unknown: "Pairing didn’t finish"
+        // Apollo's own sentence already says what to do; the local cases add the retry hint.
+        switch reason {
+        case .hostMessage(let message):
+            return StatusLine(.lockCross, message)
+        case .incorrectPIN:
+            return StatusLine(.lockCross, "Incorrect PIN · Press OK to try again")
+        case .anotherPairing:
+            return StatusLine(.lockCross, "The PC is pairing with another device · Press OK to try again")
+        case .unknown:
+            return StatusLine(.lockCross, "Pairing didn’t finish · Press OK to try again")
         }
-        return StatusLine(.lockCross, "\(why) · Press OK to try again")
     case .notPaired: return StatusLine(.lock, "Found on your network · Not paired with this Apple TV yet")
     case .error(let e): return StatusLine(.warning, errorText(e))
     case .offline, .online, .inUse:

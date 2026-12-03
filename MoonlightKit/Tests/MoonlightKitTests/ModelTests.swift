@@ -97,12 +97,46 @@ import Testing
         #expect(holdMenu(for: .notPaired, runningAppName: nil) == [.testNetwork, .removeComputer])
     }
 
-    @Test func classifiesLaunchFailuresByCodeAndMessage() {
-        #expect(classifyLaunchFailure(statusCode: 403, message: "Permission denied") == .notAllowed)
-        #expect(classifyLaunchFailure(statusCode: 403, message: "Encryption is mandatory for this host but unsupported by the client") == .other)
-        #expect(classifyLaunchFailure(statusCode: 503, message: "Failed to initialize video capture/encoding. Is a display connected and turned on?") == .noDisplay)
-        #expect(classifyLaunchFailure(statusCode: 503, message: "No running app to resume") == .other)
-        #expect(classifyLaunchFailure(statusCode: 400, message: "x") == .other)
+    @Test func classifiesLaunchFailuresByMessage() {
+        #expect(classifyStreamFailure(kind: "launch", message: "Permission denied") == .notAllowed)
+        #expect(classifyStreamFailure(kind: "launch", message: "Permission denied: this device isn't allowed to start apps.") == .notAllowed)
+        #expect(classifyStreamFailure(kind: "launch", message: "Failed to initialize video capture/encoding. Check that a display is connected and turned on.") == .noDisplay)
+        #expect(classifyStreamFailure(kind: "launch", message: "There's no running app on the PC to resume.") == .hostMessage("There's no running app on the PC to resume."))
+        #expect(classifyStreamFailure(kind: "launch", message: "") == .connectionFailed)
+    }
+
+    @Test func showsWhatApolloExplainedInsteadOfAGenericLine() {
+        let host = "The PC couldn't start its video encoder. Choose another encoder in Apollo and try again."
+        #expect(classifyStreamFailure(kind: "launch", message: host) == .hostMessage(host))
+        #expect(classifyRequestFailure(message: host) == .hostMessage(host))
+    }
+
+    @Test func keepsTheLocalLineForFailuresWithoutAHostSentence() {
+        #expect(classifyStreamFailure(kind: "connect", message: "video setup failed with error -1") == .connectionFailed)
+        #expect(classifyStreamFailure(kind: "launch", message: nil) == .connectionFailed)
+        #expect(classifyStreamFailure(kind: "launch", message: "Host is unreachable") == .connectionFailed)
+        #expect(classifyStreamFailure(kind: "dropped", message: "ignored") == .streamDropped)
+        #expect(classifyRequestFailure(message: "", fallback: .other) == .other)
+        #expect(classifyRequestFailure(message: "Request cancelled", fallback: .other) == .other)
+    }
+
+    @Test func collapsesAHostSentenceToOneShortLine() {
+        #expect(shortHostMessage("  The PC\ncouldn’t   wake its display.  ") == "The PC couldn’t wake its display.")
+        #expect(shortHostMessage(" \n ") == nil)
+        // Client-side statuses and host jargon are not sentences, so the local line stays
+        #expect(shortHostMessage("Host is unreachable") == nil)
+        #expect(shortHostMessage("x") == nil)
+        let long = String(repeating: "word ", count: 40) + "end."
+        let clipped = shortHostMessage(long)!
+        #expect(clipped.hasSuffix("…"))
+        #expect(clipped.count <= 121)
+    }
+
+    @Test func classifiesPairingFailures() {
+        #expect(classifyPairFailure("Incorrect PIN") == .incorrectPIN)
+        #expect(classifyPairFailure("Pairing with this PC is already in progress") == .anotherPairing)
+        #expect(classifyPairFailure("Pairing is turned off on this PC. Turn it on in Apollo and try again.") == .hostMessage("Pairing is turned off on this PC. Turn it on in Apollo and try again."))
+        #expect(classifyPairFailure("") == .unknown)
     }
 }
 
@@ -143,6 +177,9 @@ import Testing
         #expect(statusLine(for: HostSnapshot(name: "Den", state: .notPaired)) == StatusLine(.lock, "Found on your network · Not paired with this Apple TV yet"))
         #expect(statusLine(for: HostSnapshot(name: "Den", state: .pairingFailed(.anotherPairing))) == StatusLine(.lockCross, "The PC is pairing with another device · Press OK to try again"))
         #expect(statusLine(for: HostSnapshot(name: "Den", state: .pairingFailed(.unknown))).text == "Pairing didn’t finish · Press OK to try again")
+        // Apollo's own sentence is shown whole, without the local retry hint
+        let pairing = "Pairing is turned off on this PC. Turn it on in Apollo and try again."
+        #expect(statusLine(for: HostSnapshot(name: "Den", state: .pairingFailed(.hostMessage(pairing)))) == StatusLine(.lockCross, pairing))
     }
 
     @Test func describesEveryError() {
@@ -150,6 +187,8 @@ import Testing
         #expect(statusLine(for: HostSnapshot(name: "PC", state: .error(.noDisplay))).text == "The PC has no display to stream · Turn on a virtual display in Apollo")
         #expect(statusLine(for: HostSnapshot(name: "PC", state: .error(.wakeFailed))).icon == .warning)
         #expect(errorText(.other) == "Couldn’t reach this computer · Press OK to try again")
+        let host = "Apollo couldn’t start its video encoder. Choose another encoder in Apollo and try again."
+        #expect(statusLine(for: HostSnapshot(name: "PC", state: .error(.hostMessage(host)))) == StatusLine(.warning, host))
     }
 
     @Test func aNetworkTestResultReplacesTheLine() {
@@ -223,7 +262,7 @@ import Testing
             app("Newest", uuid: "53544541-4d00-5000-8000-00000000012c", lastPlayed: 1_700_000_500),
         ])
         let a = try SteamActivity.fromAppList(xml, now: Date(timeIntervalSince1970: 5))
-        #expect(a.lastPlayed == Game(appId: 300, name: "Newest", at: 1_700_000_500))
+        #expect(a.lastPlayed == Game(appId: 300, name: "Newest", at: 1_700_000_500, hostAppId: "1"))
         #expect(a.recent.map(\.appId) == [300, 100])
         #expect(a.updatedAt == 5)
     }
@@ -231,6 +270,16 @@ import Testing
     @Test func keepsAtMostFive() throws {
         let apps = (1...7).map { app("G\($0)", uuid: String(format: "53544541-4d00-5000-8000-%012x", $0), lastPlayed: 1000 + $0) }
         #expect(try SteamActivity.fromAppList(list(apps)).recent.map(\.appId) == [7, 6, 5, 4, 3])
+    }
+
+    @Test func readsTheRunningGameVibepolloListsForAnotherClient() throws {
+        let a = try SteamActivity.fromAppList(list([
+            app("     Control Resonant", uuid: "9a1c5a25-58fe-40e0-b9aa-7d3f00000007"),
+            app("  Resume", uuid: "9a1c5a25-58fe-40e0-b9aa-7d3f00000001"),
+            app(" Terminate", uuid: "9a1c5a25-58fe-40e0-b9aa-7d3f00000004"),
+        ]))
+        #expect(a.runningName == "Control Resonant")
+        #expect(try SteamActivity.fromAppList(list([app("Desktop", uuid: "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0")])).runningName == nil)
     }
 
     @Test func aHostWithoutLastPlayedHasNoRecentGames() throws {
