@@ -10,9 +10,9 @@ public struct HostTileModel: Identifiable, Equatable, Sendable {
     /// What the host advertises about native sleep; gates the hold menu item.
     public var sleepCapability: SleepCapability
     public var tintHex: UInt32
-    /// Hero from the cache, else the wallpaper. Already chosen by `backdropSources`.
+    /// The Steam hero from the cache, else the box art, else the wallpaper.
     public var backdrop: Data?
-    /// Game art for the tile itself. Never the wallpaper.
+    /// Game art for the tile itself: the portrait poster, else the hero. Never the wallpaper.
     public var tileArt: Data?
     public var line: StatusLine
     public var menu: [HoldMenuItem]

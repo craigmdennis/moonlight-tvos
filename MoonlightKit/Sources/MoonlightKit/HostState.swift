@@ -4,6 +4,8 @@ import Foundation
 public enum PairFailure: Equatable, Sendable {
     case incorrectPIN
     case anotherPairing
+    /// The host's own sentence, shown as sent.
+    case hostMessage(String)
     case unknown
 }
 
@@ -14,6 +16,8 @@ public enum HostError: Equatable, Sendable {
     case streamDropped
     case notAllowed
     case noDisplay
+    /// The host's own sentence, shown as sent.
+    case hostMessage(String)
     case other
 }
 
@@ -175,10 +179,55 @@ public func isEnabled(_ item: HoldMenuItem, in state: HostCardState,
     }
 }
 
-/// Maps a `launch` or `resume` failure to a row of the error table. 403 also means "Encryption is
-/// mandatory", so the message decides, not the code alone.
-public func classifyLaunchFailure(statusCode: Int, message: String) -> HostError {
-    if statusCode == 403, message == "Permission denied" { return .notAllowed }
-    if statusCode == 503, message.hasPrefix("Failed to initialize video capture/encoding") { return .noDisplay }
-    return .other
+/// The stream screen knows which stage failed but not the status code. `connect` carries the
+/// client's own stage and error text, which names internals, so that keeps the local copy.
+public func classifyStreamFailure(kind: String, message: String?) -> HostError {
+    if kind == "dropped" { return .streamDropped }
+    guard kind == "launch" else { return .connectionFailed }
+
+    let message = message ?? ""
+    if message.hasPrefix("Permission denied") { return .notAllowed }
+    if message.hasPrefix("Failed to initialize video capture/encoding") { return .noDisplay }
+    if let sentence = shortHostMessage(message) { return .hostMessage(sentence) }
+    return .connectionFailed
+}
+
+/// A failure outside the stream screen, such as `/applist` or `/quit`, that Apollo explained.
+public func classifyRequestFailure(message: String, fallback: HostError = .other) -> HostError {
+    if message.hasPrefix("Permission denied") { return .notAllowed }
+    if let sentence = shortHostMessage(message) { return .hostMessage(sentence) }
+    return fallback
+}
+
+/// Pairing failures arrive as the host's status message. The two the client recognises keep
+/// their own wording; everything else is shown as Apollo sent it.
+public func classifyPairFailure(_ message: String) -> PairFailure {
+    if message == "Incorrect PIN" { return .incorrectPIN }
+    if message.contains("already in progress") { return .anotherPairing }
+    if let sentence = shortHostMessage(message) { return .hostMessage(sentence) }
+    return .unknown
+}
+
+/// Host failures are rendered on one line of a 31 pt status row, so collapse them to a single
+/// short sentence and clip anything longer rather than let the row truncate mid-word.
+/// Anything that is not a sentence (a token, or a client-side status such as
+/// "Host is unreachable") is rejected, so the caller can show its own line instead.
+public func shortHostMessage(_ message: String) -> String? {
+    var collapsed = message
+        .split(whereSeparator: { $0.isWhitespace || $0.isNewline })
+        .joined(separator: " ")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    guard collapsed.count >= 8,
+          let last = collapsed.last,
+          ".!?…".contains(last) else { return nil }
+
+    let limit = 120
+    guard collapsed.count > limit else { return collapsed }
+    let clipped = collapsed.prefix(limit)
+    if let space = clipped.lastIndex(of: " ") {
+        collapsed = String(clipped[..<space])
+    } else {
+        collapsed = String(clipped)
+    }
+    return collapsed + "…"
 }
