@@ -111,7 +111,9 @@ public enum HoldMenuItem: Hashable, Sendable {
     case openDesktop
     /// Quits whatever is retained for Resume, then suspends the PC.
     case sleep
-    case quit(appName: String)
+    /// Ends the host's session, which also releases the display the host held for it. The app
+    /// name is nil when this Apple TV can't see what is running, which is common after leaving a stream.
+    case quit(appName: String?)
     case testNetwork
     case removeComputer
 }
@@ -136,7 +138,7 @@ extension HoldMenuItem {
         case .openDesktop: "Open Desktop"
         // The host refuses sleep while an app is retained for Resume, so the action quits first.
         case .sleep: "Quit and Sleep"
-        case .quit(let app): "Quit \(app)"
+        case .quit(let app): app.map { "Terminate \($0)" } ?? "Terminate Session"
         case .testNetwork: "Test Network"
         case .removeComputer: "Remove Computer"
         }
@@ -157,13 +159,10 @@ extension HoldMenuItem {
 /// Items of the hold menu. Holding the Add tile opens nothing.
 public func holdMenu(for state: HostCardState, runningAppName: String?) -> [HoldMenuItem] {
     guard state.isPaired else { return [.testNetwork, .removeComputer] }
-    var items: [HoldMenuItem] = [.openBigPicture, .openDesktop]
-    if let name = runningAppName, state == .online || state == .inUse {
-        items.append(.quit(appName: name))
-    }
-    // Kept in the menu for every paired host so the order never changes under the remote,
-    // and disabled while the host cannot answer.
-    return items + [.sleep, .testNetwork, .removeComputer]
+    // Terminate and Sleep are kept in the menu for every paired host so the order never changes
+    // under the remote, and disabled while the host cannot answer. Terminate doesn't wait for a
+    // known running app: the host can hold a session this Apple TV doesn't see.
+    return [.openBigPicture, .openDesktop, .quit(appName: runningAppName), .sleep, .testNetwork, .removeComputer]
 }
 
 /// Whether a hold menu item can be chosen. A disabled item stays visible but is skipped
@@ -175,6 +174,11 @@ public func isEnabled(_ item: HoldMenuItem, in state: HostCardState,
         // The host must answer, and its paired /serverinfo must offer sleep to this client.
         // Busy is not checked here: it is only known once the capabilities request answers.
         state == .online && (sleep == .available || sleep == .unknown)
+    case .quit:
+        switch state {
+        case .online, .inUse, .error: true
+        default: false
+        }
     default: true
     }
 }
