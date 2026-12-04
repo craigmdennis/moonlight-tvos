@@ -98,6 +98,8 @@ final class HomeModel: NSObject, ObservableObject, DiscoveryCallback {
     @Published private(set) var pin: String?
     @Published var inUseHost: HostTileModel?
     @Published var removeHost: HostTileModel?
+    /// The host a Terminate is waiting on confirmation for, and the menu item's title.
+    @Published var terminateHost: (host: HostTileModel, title: String)?
 
     /// The view controller starts the stream; the string is the host's id.
     var startStream: ((StreamConfiguration, String) -> Void)?
@@ -468,7 +470,9 @@ final class HomeModel: NSObject, ObservableObject, DiscoveryCallback {
             } else {
                 wake(id, desktop: desktop)
             }
-        case .quit: quit(id)
+        case .quit:
+            // Confirmed first: someone else may still be streaming from this host
+            if let tile = tiles.first(where: { $0.id == id }) { terminateHost = (tile, item.title) }
         case .sleep: sleep(id)
         case .testNetwork: testNetwork(id)
         case .removeComputer: removeHost = tiles.first { $0.id == id }
@@ -630,7 +634,7 @@ final class HomeModel: NSObject, ObservableObject, DiscoveryCallback {
         }
     }
 
-    private func quit(_ id: String) {
+    func quit(_ id: String) {
         guard let host = hosts[id] else { return }
         guard let discovery else { return }
         DispatchQueue.global().async {

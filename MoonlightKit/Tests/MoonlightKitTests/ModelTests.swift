@@ -90,10 +90,17 @@ import Testing
     }
 
     @Test func buildsTheHoldMenu() {
-        #expect(holdMenu(for: .online, runningAppName: nil) == [.openBigPicture, .openDesktop, .sleep, .testNetwork, .removeComputer])
+        #expect(holdMenu(for: .online, runningAppName: nil) == [.openBigPicture, .openDesktop, .quit(appName: nil), .sleep, .testNetwork, .removeComputer])
         #expect(holdMenu(for: .online, runningAppName: "Steam Big Picture") == [.openBigPicture, .openDesktop, .quit(appName: "Steam Big Picture"), .sleep, .testNetwork, .removeComputer])
         #expect(holdMenu(for: .inUse, runningAppName: "Desktop").contains(.quit(appName: "Desktop")))
-        #expect(!holdMenu(for: .offline, runningAppName: "x").contains(.quit(appName: "x")))
+        #expect(HoldMenuItem.quit(appName: "Desktop").title == "Terminate Desktop")
+        #expect(HoldMenuItem.quit(appName: nil).title == "Terminate Session")
+        // Offered for every paired host, and choosable only while the host can answer
+        #expect(isEnabled(.quit(appName: nil), in: .online))
+        #expect(isEnabled(.quit(appName: nil), in: .inUse))
+        #expect(isEnabled(.quit(appName: nil), in: .error(.other)))
+        #expect(!isEnabled(.quit(appName: nil), in: .offline))
+        #expect(!isEnabled(.quit(appName: nil), in: .sleeping))
         #expect(holdMenu(for: .notPaired, runningAppName: nil) == [.testNetwork, .removeComputer])
     }
 
@@ -124,7 +131,7 @@ import Testing
         // A busy host is still choosable: busy is only learned from the capabilities request
         #expect(isEnabled(.sleep, in: .online, sleep: .available))
 
-        #expect(holdMenu(for: .online, runningAppName: nil) == [.openBigPicture, .openDesktop, .sleep, .testNetwork, .removeComputer])
+        #expect(holdMenu(for: .online, runningAppName: nil).contains(.sleep))
         #expect(HoldMenuItem.sleep.title == "Quit and Sleep")
     }
 

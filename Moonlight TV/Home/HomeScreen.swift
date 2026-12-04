@@ -82,6 +82,14 @@ struct HomeScreen: View {
         } message: { _ in
             Text("To stream from it again, you’ll need to pair it again.")
         }
+        .alert(model.terminateHost.map { "\($0.title)?" } ?? "", isPresented: present($model.terminateHost), presenting: model.terminateHost) { request in
+            Button("Terminate", role: .destructive) { model.quit(request.host.id) }
+            Button("Cancel", role: .cancel) {}
+        } message: { request in
+            Text(request.host.state == .inUse
+                 ? "Someone is streaming from \(request.host.name). Terminating ends their session."
+                 : "This ends the session on \(request.host.name) and frees its display.")
+        }
     }
 
     private func openSettings() {
